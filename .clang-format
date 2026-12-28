@@ -1,0 +1,23 @@
+BasedOnStyle: Google
+Language: Cpp
+
+# Use tabs for line continuation and indentation, and spaces for alignment.
+UseTab: AlignWithSpaces
+# The number of columns used for tab stops.
+TabWidth: 2
+# The number of columns to use for indentation.
+IndentWidth: 2
+# Indent width for line continuations.
+ContinuationIndentWidth: 2
+
+# The extra indent or outdent of access modifiers, e.g. `public:`.
+AccessModifierOffset: -2
+
+# A preference, not a hard limit.
+ColumnLimit: 100
+
+# Only merge empty functions.
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: Never
+
+InsertNewlineAtEOF: true
