@@ -5,7 +5,7 @@
 namespace {
 TEST(BuildInfo, UsesCpp20OrNewer) {
 	const auto info{exchange::get_build_info()};
-	EXPECT_GE(info.cpp_standard, 202002L);
+	EXPECT_GE(info.cpp_standard, 999999L);
 }
 
 TEST(BuildInfo, ReportsACompiler) {
