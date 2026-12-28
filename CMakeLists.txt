@@ -49,7 +49,10 @@ FetchContent_MakeAvailable(googletest)
 
 enable_testing()
 
-add_executable(exchange_tests tests/build_info_test.cpp)
+add_executable(exchange_tests
+	tests/build_info_test.cpp
+	tests/types_test.cpp
+)
 target_link_libraries(exchange_tests PRIVATE exchange_core exchange_warnings GTest::gtest_main)
 
 include(GoogleTest)
