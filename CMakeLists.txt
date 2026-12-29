@@ -30,7 +30,10 @@ target_compile_options(exchange_warnings INTERFACE
 	-Werror
 )
 
-add_library(exchange_core STATIC src/core/build_info.cpp)
+add_library(exchange_core STATIC
+	src/core/build_info.cpp
+	src/core/order_book.cpp
+)
 target_include_directories(exchange_core PUBLIC src)
 target_link_libraries(exchange_core PRIVATE exchange_warnings)
 
@@ -51,6 +54,7 @@ enable_testing()
 
 add_executable(exchange_tests
 	tests/build_info_test.cpp
+	tests/order_book_test.cpp
 	tests/types_test.cpp
 )
 target_link_libraries(exchange_tests PRIVATE exchange_core exchange_warnings GTest::gtest_main)
