@@ -14,6 +14,7 @@ using exchange::OrderId;
 using exchange::Price;
 using exchange::Quantity;
 using exchange::Side;
+using exchange::Trade;
 
 Order buy(OrderId id, Quantity quantity, Price price) {
 	return {.id = id, .price = price, .quantity = quantity, .side = Side::Buy};
@@ -91,5 +92,93 @@ TEST(OrderBook, KeepsSidesAndLevelsApart) {
 	EXPECT_EQ(book.quantity_at(Side::Sell, Price{10052}), Quantity{200});
 
 	EXPECT_EQ(book.quantity_at(Side::Sell, Price{10049}), Quantity{0});
+}
+
+TEST(Matching, NoTradeWhenPricesDoNotMeet) {
+	OrderBook book;
+	EXPECT_TRUE(book.add(sell(OrderId{1}, Quantity{100}, Price{10051})).empty());
+	EXPECT_TRUE(book.add(buy(OrderId{2}, Quantity{100}, Price{10050})).empty());
+	EXPECT_EQ(book.best_bid(), Price{10050});
+	EXPECT_EQ(book.best_ask(), Price{10051});
+}
+
+TEST(Matching, EqualOrdersFillEachOther) {
+	OrderBook book;
+	book.add(sell(OrderId{1}, Quantity{100}, Price{10051}));
+	const auto trades = book.add(buy(OrderId{2}, Quantity{100}, Price{10051}));
+
+	const std::vector<Trade> expected{
+		{OrderId{1}, OrderId{2}, Price{10051}, Quantity{100}},
+	};
+	EXPECT_EQ(trades, expected);
+
+	EXPECT_EQ(book.best_bid(), std::nullopt);
+	EXPECT_EQ(book.best_ask(), std::nullopt);
+}
+
+TEST(Matching, TradesAtTheRestingPrice) {
+	OrderBook book;
+	book.add(sell(OrderId{1}, Quantity{100}, Price{10051}));
+	const auto trades = book.add(buy(OrderId{2}, Quantity{100}, Price{10060}));
+
+	const std::vector<Trade> expected{
+		{OrderId{1}, OrderId{2}, Price{10051}, Quantity{100}},
+	};
+	EXPECT_EQ(trades, expected);
+}
+
+TEST(Matching, PartlyFilledRestingOrderKeepsItsPlace) {
+	OrderBook book;
+	book.add(buy(OrderId{1}, Quantity{100}, Price{10049}));
+	book.add(buy(OrderId{2}, Quantity{200}, Price{10049}));
+	book.add(sell(OrderId{3}, Quantity{30}, Price{10049}));
+
+	const std::vector<OrderId> expected_queue{OrderId{1}, OrderId{2}};
+	EXPECT_EQ(ids_at(book, Side::Buy, Price{10049}), expected_queue);
+	EXPECT_EQ(book.quantity_at(Side::Buy, Price{10049}), Quantity{270});
+
+	const auto trades = book.add(sell(OrderId{4}, Quantity{100}, Price{10049}));
+	const std::vector<Trade> expected{
+		{OrderId{1}, OrderId{4}, Price{10049}, Quantity{70}},
+		{OrderId{2}, OrderId{4}, Price{10049}, Quantity{30}},
+	};
+	EXPECT_EQ(trades, expected);
+}
+
+TEST(Matching, SellWalksDownThroughLevels) {
+	OrderBook book;
+	book.add(buy(OrderId{3}, Quantity{500}, Price{10048}));
+	book.add(buy(OrderId{1}, Quantity{100}, Price{10049}));
+	book.add(buy(OrderId{2}, Quantity{200}, Price{10049}));
+
+	const auto trades = book.add(sell(OrderId{4}, Quantity{400}, Price{10048}));
+	const std::vector<Trade> expected{
+		{OrderId{1}, OrderId{4}, Price{10049}, Quantity{100}},
+		{OrderId{2}, OrderId{4}, Price{10049}, Quantity{200}},
+		{OrderId{3}, OrderId{4}, Price{10048}, Quantity{100}},
+	};
+	EXPECT_EQ(trades, expected);
+	EXPECT_EQ(book.best_bid(), Price{10048});
+	EXPECT_EQ(book.quantity_at(Side::Buy, Price{10048}), Quantity{400});
+	EXPECT_EQ(book.best_ask(), std::nullopt);
+}
+
+TEST(Matching, BuyStopsAtItsLimitAndRestsTheRemainder) {
+	OrderBook book;
+	book.add(sell(OrderId{1}, Quantity{100}, Price{10051}));
+	book.add(sell(OrderId{2}, Quantity{100}, Price{10052}));
+	book.add(sell(OrderId{3}, Quantity{100}, Price{10053}));
+
+	const auto trades = book.add(buy(OrderId{4}, Quantity{250}, Price{10052}));
+	const std::vector<Trade> expected{
+		{OrderId{1}, OrderId{4}, Price{10051}, Quantity{100}},
+		{OrderId{2}, OrderId{4}, Price{10052}, Quantity{100}},
+	};
+	EXPECT_EQ(trades, expected);
+
+	EXPECT_EQ(book.best_bid(), Price{10052});
+	EXPECT_EQ(book.quantity_at(Side::Buy, Price{10052}), Quantity{50});
+	EXPECT_EQ(book.best_ask(), Price{10053});
+	EXPECT_EQ(book.quantity_at(Side::Sell, Price{10053}), Quantity{100});
 }
 }  // namespace

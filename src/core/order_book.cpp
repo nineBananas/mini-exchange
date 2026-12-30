@@ -1,20 +1,64 @@
 #include "core/order_book.hpp"
 
+#include <algorithm>
 #include <cassert>
 
 #include "core/types.hpp"
 
 namespace exchange {
-void OrderBook::add(const Order& order) {
+namespace {
+bool accepts(const Order& order, Price price) {
+	return order.side == Side::Buy ? price <= order.price : price >= order.price;
+}
+
+template <typename Levels>
+void match(Order& incoming, Levels& levels, std::vector<Trade>& trades) {
+	while (incoming.quantity > Quantity{0} && !levels.empty()) {
+		const auto best = levels.begin();
+		auto& [price, queue] = *best;
+		if (!accepts(incoming, price)) {
+			break;
+		}
+
+		Order& resting = queue.front();
+		const Quantity traded = std::min(incoming.quantity, resting.quantity);
+		trades.push_back({
+			.resting_id = resting.id,
+			.incoming_id = incoming.id,
+			.price = price,
+			.quantity = traded,
+		});
+		incoming.quantity -= traded;
+		resting.quantity -= traded;
+
+		if (resting.quantity == Quantity{0}) {
+			queue.pop_front();
+			if (queue.empty()) {
+				levels.erase(best);
+			}
+		}
+	}
+}
+}  // namespace
+
+std::vector<Trade> OrderBook::add(Order order) {
 	assert(order.quantity > Quantity{0});
 
+	std::vector<Trade> trades;
 	if (order.side == Side::Buy) {
-		assert(asks_.empty() || asks_.begin()->first > order.price);
-		bids_[order.price].push_back(order);
+		match(order, asks_, trades);
+		if (order.quantity > Quantity{0}) {
+			bids_[order.price].push_back(order);
+		}
 	} else {
-		assert(bids_.empty() || bids_.begin()->first < order.price);
-		asks_[order.price].push_back(order);
+		match(order, bids_, trades);
+		if (order.quantity > Quantity{0}) {
+			asks_[order.price].push_back(order);
+		}
 	}
+
+	assert(bids_.empty() || asks_.empty() || *best_ask() > *best_bid());
+	return trades;
 }
 
 std::optional<Price> OrderBook::best_bid() const {

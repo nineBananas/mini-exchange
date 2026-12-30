@@ -7,12 +7,13 @@
 #include <vector>
 
 #include "core/order.hpp"
+#include "core/trade.hpp"
 #include "core/types.hpp"
 
 namespace exchange {
 class OrderBook {
 public:
-	void add(const Order& order);
+	std::vector<Trade> add(Order order);
 
 	[[nodiscard]] std::optional<Price> best_bid() const;
 	[[nodiscard]] std::optional<Price> best_ask() const;
