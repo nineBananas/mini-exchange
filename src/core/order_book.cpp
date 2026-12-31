@@ -10,9 +10,48 @@ namespace {
 bool accepts(const Order& order, Price price) {
 	return order.side == Side::Buy ? price <= order.price : price >= order.price;
 }
+}  // namespace
+
+std::vector<Trade> OrderBook::add(Order order) {
+	assert(order.quantity > Quantity{0});
+	assert(!orders_by_id_.contains(order.id));
+
+	std::vector<Trade> trades;
+	if (order.side == Side::Buy) {
+		match(order, asks_, trades);
+		if (order.quantity > Quantity{0}) {
+			rest(order, bids_);
+		}
+	} else {
+		match(order, bids_, trades);
+		if (order.quantity > Quantity{0}) {
+			rest(order, asks_);
+		}
+	}
+
+	assert(bids_.empty() || asks_.empty() || *best_ask() > *best_bid());
+	return trades;
+}
+
+bool OrderBook::cancel(OrderId id) {
+	const auto entry = orders_by_id_.find(id);
+	if (entry == orders_by_id_.end()) {
+		return false;
+	}
+
+	const Level::iterator order = entry->second;
+	orders_by_id_.erase(entry);
+
+	if (order->side == Side::Buy) {
+		remove(order, bids_);
+	} else {
+		remove(order, asks_);
+	}
+	return true;
+}
 
 template <typename Levels>
-void match(Order& incoming, Levels& levels, std::vector<Trade>& trades) {
+void OrderBook::match(Order& incoming, Levels& levels, std::vector<Trade>& trades) {
 	while (incoming.quantity > Quantity{0} && !levels.empty()) {
 		const auto best = levels.begin();
 		auto& [price, queue] = *best;
@@ -32,6 +71,7 @@ void match(Order& incoming, Levels& levels, std::vector<Trade>& trades) {
 		resting.quantity -= traded;
 
 		if (resting.quantity == Quantity{0}) {
+			orders_by_id_.erase(resting.id);
 			queue.pop_front();
 			if (queue.empty()) {
 				levels.erase(best);
@@ -39,26 +79,23 @@ void match(Order& incoming, Levels& levels, std::vector<Trade>& trades) {
 		}
 	}
 }
-}  // namespace
 
-std::vector<Trade> OrderBook::add(Order order) {
-	assert(order.quantity > Quantity{0});
+template <typename Levels>
+void OrderBook::rest(const Order& order, Levels& levels) {
+	Level& queue = levels[order.price];
+	const auto position = queue.insert(queue.end(), order);
+	orders_by_id_.emplace(order.id, position);
+}
 
-	std::vector<Trade> trades;
-	if (order.side == Side::Buy) {
-		match(order, asks_, trades);
-		if (order.quantity > Quantity{0}) {
-			bids_[order.price].push_back(order);
-		}
-	} else {
-		match(order, bids_, trades);
-		if (order.quantity > Quantity{0}) {
-			asks_[order.price].push_back(order);
-		}
+template <typename Levels>
+void OrderBook::remove(Level::iterator order, Levels& levels) {
+	const auto level = levels.find(order->price);
+	assert(level != levels.end());
+
+	level->second.erase(order);
+	if (level->second.empty()) {
+		levels.erase(level);
 	}
-
-	assert(bids_.empty() || asks_.empty() || *best_ask() > *best_bid());
-	return trades;
 }
 
 std::optional<Price> OrderBook::best_bid() const {

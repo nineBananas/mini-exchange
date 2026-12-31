@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <optional>
+#include <type_traits>
 #include <vector>
 
 #include "core/types.hpp"
@@ -181,4 +182,76 @@ TEST(Matching, BuyStopsAtItsLimitAndRestsTheRemainder) {
 	EXPECT_EQ(book.best_ask(), Price{10053});
 	EXPECT_EQ(book.quantity_at(Side::Sell, Price{10053}), Quantity{100});
 }
+
+static_assert(!std::is_copy_constructible_v<OrderBook>);
+static_assert(!std::is_copy_assignable_v<OrderBook>);
+
+TEST(Cancel, RemovesOnlyTheGivenOrder) {
+	OrderBook book;
+	book.add(buy(OrderId{1}, Quantity{100}, Price{10049}));
+	book.add(buy(OrderId{2}, Quantity{200}, Price{10049}));
+	book.add(buy(OrderId{3}, Quantity{300}, Price{10049}));
+
+	EXPECT_TRUE(book.cancel(OrderId{2}));  // from the middle of the queue
+
+	const std::vector<OrderId> expected{OrderId{1}, OrderId{3}};
+	EXPECT_EQ(ids_at(book, Side::Buy, Price{10049}), expected);
+	EXPECT_EQ(book.quantity_at(Side::Buy, Price{10049}), Quantity{400});
+}
+
+TEST(Cancel, UnknownOrderIsRefused) {
+	OrderBook book;
+	EXPECT_FALSE(book.cancel(OrderId{1}));
+
+	book.add(buy(OrderId{1}, Quantity{100}, Price{10049}));
+	EXPECT_FALSE(book.cancel(OrderId{2}));
+	EXPECT_TRUE(book.cancel(OrderId{1}));
+	EXPECT_FALSE(book.cancel(OrderId{1}));  // already gone
+}
+
+TEST(Cancel, EmptiedLevelDisappears) {
+	OrderBook book;
+	book.add(buy(OrderId{1}, Quantity{100}, Price{10049}));
+	book.add(buy(OrderId{2}, Quantity{100}, Price{10048}));
+	book.add(sell(OrderId{3}, Quantity{100}, Price{10051}));
+	book.add(sell(OrderId{4}, Quantity{100}, Price{10052}));
+
+	EXPECT_TRUE(book.cancel(OrderId{1}));
+	EXPECT_EQ(book.best_bid(), Price{10048});
+
+	EXPECT_TRUE(book.cancel(OrderId{3}));
+	EXPECT_EQ(book.best_ask(), Price{10052});
+}
+
+TEST(Cancel, CancelledOrderDoesNotTrade) {
+	OrderBook book;
+	book.add(sell(OrderId{1}, Quantity{100}, Price{10051}));
+	book.add(sell(OrderId{2}, Quantity{100}, Price{10051}));
+	EXPECT_TRUE(book.cancel(OrderId{1}));
+
+	const auto trades = book.add(buy(OrderId{3}, Quantity{100}, Price{10051}));
+	const std::vector<Trade> expected{
+		{OrderId{2}, OrderId{3}, Price{10051}, Quantity{100}},
+	};
+	EXPECT_EQ(trades, expected);
+}
+
+TEST(Cancel, FilledOrdersCannotBeCancelled) {
+	OrderBook book;
+	book.add(sell(OrderId{1}, Quantity{100}, Price{10051}));
+	book.add(buy(OrderId{2}, Quantity{100}, Price{10051}));
+
+	EXPECT_FALSE(book.cancel(OrderId{1}));  // was waiting, then filled
+	EXPECT_FALSE(book.cancel(OrderId{2}));  // filled on arrival, never waited
+}
+
+TEST(Cancel, PartlyFilledOrderCanBeCancelled) {
+	OrderBook book;
+	book.add(sell(OrderId{1}, Quantity{100}, Price{10051}));
+	book.add(buy(OrderId{2}, Quantity{30}, Price{10051}));
+
+	EXPECT_TRUE(book.cancel(OrderId{1}));  // cancels the remaining 70
+	EXPECT_EQ(book.best_ask(), std::nullopt);
+}
+
 }  // namespace
