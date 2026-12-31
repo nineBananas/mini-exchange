@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdint>
+#include <limits>
 
 #include "core/types.hpp"
 
@@ -10,25 +12,59 @@ namespace {
 bool accepts(const Order& order, Price price) {
 	return order.side == Side::Buy ? price <= order.price : price >= order.price;
 }
+
+Price unlimited_price(Side side) {
+	using Limit = std::numeric_limits<std::int64_t>;
+	return Price{side == Side::Sell ? Limit::min() : Limit::max()};
+}
+
+template <typename Levels>
+bool can_fill(const Order& incoming, const Levels& levels) {
+	Quantity missing = incoming.quantity;
+	for (const auto& [price, queue] : levels) {
+		if (!accepts(incoming, price)) {
+			return false;
+		}
+		for (const Order& resting : queue) {
+			if (resting.quantity >= missing) {
+				return true;
+			}
+			missing -= resting.quantity;
+		}
+	}
+	return false;
+}
 }  // namespace
 
-std::vector<Trade> OrderBook::add(Order order) {
+std::vector<Trade> OrderBook::add(Order order, OrderType type) {
 	assert(order.quantity > Quantity{0});
 	assert(!orders_by_id_.contains(order.id));
+
+	if (type == OrderType::Market) {
+		order.price = unlimited_price(order.side);
+	} else if (type == OrderType::FillOrKill) {
+		const bool fillable = order.side == Side::Buy ? can_fill(order, asks_) : can_fill(order, bids_);
+		if (!fillable) {
+			return {};
+		}
+	}
 
 	std::vector<Trade> trades;
 	if (order.side == Side::Buy) {
 		match(order, asks_, trades);
-		if (order.quantity > Quantity{0}) {
-			rest(order, bids_);
-		}
 	} else {
 		match(order, bids_, trades);
-		if (order.quantity > Quantity{0}) {
+	}
+
+	if (type == OrderType::Limit && order.quantity > Quantity{0}) {
+		if (order.side == Side::Buy) {
+			rest(order, bids_);
+		} else {
 			rest(order, asks_);
 		}
 	}
 
+	assert(type != OrderType::FillOrKill || order.quantity == Quantity{0});
 	assert(bids_.empty() || asks_.empty() || *best_ask() > *best_bid());
 	return trades;
 }

@@ -12,6 +12,7 @@ namespace {
 using exchange::Order;
 using exchange::OrderBook;
 using exchange::OrderId;
+using exchange::OrderType;
 using exchange::Price;
 using exchange::Quantity;
 using exchange::Side;
@@ -328,5 +329,84 @@ TEST(Modify, ModifiedOrderCanStillBeCancelled) {
 	EXPECT_TRUE(book.cancel(OrderId{1}));
 	EXPECT_EQ(book.best_ask(), std::nullopt);
 	EXPECT_FALSE(book.cancel(OrderId{1}));
+}
+
+TEST(OrderTypes, MarketBuyTakesAnyPrice) {
+	OrderBook book;
+	book.add(sell(OrderId{1}, Quantity{100}, Price{10051}));
+	book.add(sell(OrderId{2}, Quantity{100}, Price{99999}));
+
+	const auto trades = book.add(buy(OrderId{3}, Quantity{150}, Price{0}), OrderType::Market);
+	const std::vector<Trade> expected{
+		{OrderId{1}, OrderId{3}, Price{10051}, Quantity{100}},
+		{OrderId{2}, OrderId{3}, Price{99999}, Quantity{50}},
+	};
+	EXPECT_EQ(trades, expected);
+	EXPECT_EQ(book.quantity_at(Side::Sell, Price{99999}), Quantity{50});
+}
+
+TEST(OrderTypes, MarketSellTakesNegativePricesAndNeverRests) {
+	OrderBook book;
+	book.add(buy(OrderId{1}, Quantity{100}, Price{-5}));
+
+	const auto trades = book.add(sell(OrderId{2}, Quantity{150}, Price{0}), OrderType::Market);
+	const std::vector<Trade> expected{
+		{OrderId{1}, OrderId{2}, Price{-5}, Quantity{100}},
+	};
+	EXPECT_EQ(trades, expected);
+
+	EXPECT_EQ(book.best_ask(), std::nullopt);
+	EXPECT_FALSE(book.cancel(OrderId{2}));
+}
+
+TEST(OrderTypes, MarketOnEmptyBookDoesNothing) {
+	OrderBook book;
+	EXPECT_EQ(book.add(buy(OrderId{1}, Quantity{100}, Price{0}), OrderType::Market), no_trades);
+	EXPECT_EQ(book.best_bid(), std::nullopt);
+}
+
+TEST(OrderTypes, ImmediateOrCancelRespectsItsLimitAndNeverRests) {
+	OrderBook book;
+	book.add(sell(OrderId{1}, Quantity{100}, Price{10051}));
+	book.add(sell(OrderId{2}, Quantity{100}, Price{10052}));
+
+	const auto trades =
+		book.add(buy(OrderId{3}, Quantity{150}, Price{10051}), OrderType::ImmediateOrCancel);
+	const std::vector<Trade> expected{
+		{OrderId{1}, OrderId{3}, Price{10051}, Quantity{100}},
+	};
+	EXPECT_EQ(trades, expected);
+	EXPECT_EQ(book.best_ask(), Price{10052});
+	EXPECT_EQ(book.best_bid(), std::nullopt);
+}
+
+TEST(OrderTypes, FillOrKillTradesEverythingIfItCan) {
+	OrderBook book;
+	book.add(buy(OrderId{1}, Quantity{100}, Price{10049}));
+	book.add(buy(OrderId{2}, Quantity{100}, Price{10048}));
+
+	const auto trades =
+		book.add(sell(OrderId{3}, Quantity{200}, Price{10048}), OrderType::FillOrKill);
+	const std::vector<Trade> expected{
+		{OrderId{1}, OrderId{3}, Price{10049}, Quantity{100}},
+		{OrderId{2}, OrderId{3}, Price{10048}, Quantity{100}},
+	};
+	EXPECT_EQ(trades, expected);
+	EXPECT_EQ(book.best_bid(), std::nullopt);
+}
+
+TEST(OrderTypes, FillOrKillDoesNothingIfItCannot) {
+	OrderBook book;
+	book.add(sell(OrderId{1}, Quantity{100}, Price{10051}));
+	book.add(sell(OrderId{2}, Quantity{100}, Price{10052}));
+
+	EXPECT_EQ(book.add(buy(OrderId{3}, Quantity{201}, Price{10052}), OrderType::FillOrKill),
+	          no_trades);
+	EXPECT_EQ(book.add(buy(OrderId{4}, Quantity{101}, Price{10051}), OrderType::FillOrKill),
+	          no_trades);
+
+	EXPECT_EQ(book.quantity_at(Side::Sell, Price{10051}), Quantity{100});
+	EXPECT_EQ(book.quantity_at(Side::Sell, Price{10052}), Quantity{100});
+	EXPECT_EQ(book.best_bid(), std::nullopt);
 }
 }  // namespace

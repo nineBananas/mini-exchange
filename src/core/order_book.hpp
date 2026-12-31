@@ -19,7 +19,7 @@ public:
 	OrderBook(const OrderBook&) = delete;
 	OrderBook& operator=(const OrderBook&) = delete;
 
-	std::vector<Trade> add(Order order);
+	std::vector<Trade> add(Order order, OrderType type = OrderType::Limit);
 
 	[[nodiscard]] bool cancel(OrderId id);
 
