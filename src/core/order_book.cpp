@@ -50,6 +50,28 @@ bool OrderBook::cancel(OrderId id) {
 	return true;
 }
 
+std::optional<std::vector<Trade>> OrderBook::modify(OrderId id, Price price, Quantity quantity) {
+	assert(quantity > Quantity{0});
+
+	const auto entry = orders_by_id_.find(id);
+	if (entry == orders_by_id_.end()) {
+		return std::nullopt;
+	}
+
+	Order& order = *entry->second;
+	if (price == order.price && quantity <= order.quantity) {
+		order.quantity = quantity;
+		return std::vector<Trade>{};
+	}
+
+	const Order replacement{.id = id, .price = price, .quantity = quantity, .side = order.side};
+
+	[[maybe_unused]] const bool cancelled = cancel(id);
+	assert(cancelled);
+
+	return add(replacement);
+}
+
 template <typename Levels>
 void OrderBook::match(Order& incoming, Levels& levels, std::vector<Trade>& trades) {
 	while (incoming.quantity > Quantity{0} && !levels.empty()) {

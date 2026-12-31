@@ -254,4 +254,79 @@ TEST(Cancel, PartlyFilledOrderCanBeCancelled) {
 	EXPECT_EQ(book.best_ask(), std::nullopt);
 }
 
+const std::vector<Trade> no_trades{};
+
+TEST(Modify, KeepsPlaceIfQuantityDoesNotGrow) {
+	OrderBook book;
+	book.add(buy(OrderId{1}, Quantity{100}, Price{10049}));
+	book.add(buy(OrderId{2}, Quantity{200}, Price{10049}));
+	const std::vector<OrderId> expected{OrderId{1}, OrderId{2}};
+
+	EXPECT_EQ(book.modify(OrderId{1}, Price{10049}, Quantity{60}), no_trades);
+	EXPECT_EQ(ids_at(book, Side::Buy, Price{10049}), expected);
+	EXPECT_EQ(book.quantity_at(Side::Buy, Price{10049}), Quantity{260});
+
+	// Asking for the values it already has changes nothing.
+	EXPECT_EQ(book.modify(OrderId{1}, Price{10049}, Quantity{60}), no_trades);
+	EXPECT_EQ(ids_at(book, Side::Buy, Price{10049}), expected);
+	EXPECT_EQ(book.quantity_at(Side::Buy, Price{10049}), Quantity{260});
+}
+
+TEST(Modify, LosesPlaceIfQuantityGrows) {
+	OrderBook book;
+	book.add(buy(OrderId{1}, Quantity{100}, Price{10049}));
+	book.add(buy(OrderId{2}, Quantity{200}, Price{10049}));
+
+	EXPECT_EQ(book.modify(OrderId{1}, Price{10049}, Quantity{101}), no_trades);
+
+	const std::vector<OrderId> expected{OrderId{2}, OrderId{1}};
+	EXPECT_EQ(ids_at(book, Side::Buy, Price{10049}), expected);
+	EXPECT_EQ(book.quantity_at(Side::Buy, Price{10049}), Quantity{301});
+}
+
+TEST(Modify, NewPriceMeansBackOfTheNewQueue) {
+	OrderBook book;
+	book.add(buy(OrderId{1}, Quantity{100}, Price{10049}));
+	book.add(buy(OrderId{2}, Quantity{100}, Price{10048}));
+
+	// A smaller quantity does not help: the price changed.
+	EXPECT_EQ(book.modify(OrderId{1}, Price{10048}, Quantity{50}), no_trades);
+
+	const std::vector<OrderId> expected{OrderId{2}, OrderId{1}};
+	EXPECT_EQ(ids_at(book, Side::Buy, Price{10048}), expected);
+	EXPECT_EQ(book.best_bid(), Price{10048});  // the old level is gone
+}
+
+TEST(Modify, NewPriceCanTradeAtOnce) {
+	OrderBook book;
+	book.add(sell(OrderId{1}, Quantity{100}, Price{10051}));
+	book.add(buy(OrderId{2}, Quantity{150}, Price{10049}));
+
+	const std::vector<Trade> expected{
+		{OrderId{1}, OrderId{2}, Price{10051}, Quantity{100}},
+	};
+	EXPECT_EQ(book.modify(OrderId{2}, Price{10052}, Quantity{150}), expected);
+
+	// The other 50 wait at the new price.
+	EXPECT_EQ(book.best_bid(), Price{10052});
+	EXPECT_EQ(book.quantity_at(Side::Buy, Price{10052}), Quantity{50});
+	EXPECT_EQ(book.best_ask(), std::nullopt);
+}
+
+TEST(Modify, UnknownOrderIsRefused) {
+	OrderBook book;
+	EXPECT_EQ(book.modify(OrderId{1}, Price{10049}, Quantity{100}), std::nullopt);
+	EXPECT_EQ(book.best_bid(), std::nullopt);  // and it was not added by accident
+}
+
+TEST(Modify, ModifiedOrderCanStillBeCancelled) {
+	OrderBook book;
+	book.add(sell(OrderId{1}, Quantity{100}, Price{10051}));
+	EXPECT_EQ(book.modify(OrderId{1}, Price{10053}, Quantity{100}), no_trades);
+	EXPECT_EQ(book.best_ask(), Price{10053});
+
+	EXPECT_TRUE(book.cancel(OrderId{1}));
+	EXPECT_EQ(book.best_ask(), std::nullopt);
+	EXPECT_FALSE(book.cancel(OrderId{1}));
+}
 }  // namespace

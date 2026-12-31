@@ -23,6 +23,9 @@ public:
 
 	[[nodiscard]] bool cancel(OrderId id);
 
+	[[nodiscard]] std::optional<std::vector<Trade>> modify(OrderId id, Price price,
+	                                                       Quantity quantity);
+
 	[[nodiscard]] std::optional<Price> best_bid() const;
 	[[nodiscard]] std::optional<Price> best_ask() const;
 
